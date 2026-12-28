@@ -124,10 +124,10 @@ async def async_main() -> None:
             await announce_online(app, me, agent, settings, multiapi)
         # Diagnóstico: registrar cada update crudo que llega de Telegram
         # (si no aparecen, hay problema de sesión/autenticación)
-        async def _log_update(_client, update, _users, _chats):
+        async def _log_update(_client, update, users, chats):
             name = type(update).__name__
             msg = getattr(update, "message", None) or getattr(update, "edited_message", None)
-            if msg is not None:
+            if msg is not None and getattr(msg, "chat", None) is not None:
                 log.info(
                     "⬅️ %s chat=%s from=%s outgoing=%s texto=%r",
                     name,
@@ -136,8 +136,14 @@ async def async_main() -> None:
                     getattr(msg, "outgoing", False),
                     (getattr(msg, "text", None) or "")[:40],
                 )
-            else:
-                log.info("⬅️ %s", name)
+                return
+            # update sin mensaje parseable: log crudo para diagnóstico
+            raw = repr(update)
+            log.info(
+                "⬅️ %s SIN PARSEAR users=%s chats=%s raw=%s",
+                name,
+                list(users or {})[:5], list(chats or {})[:5], raw[:300],
+            )
 
         app.add_handler(RawUpdateHandler(_log_update), -1)
         await asyncio.Event().wait()  # correr indefinidamente
