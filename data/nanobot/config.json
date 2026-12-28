@@ -1,0 +1,20 @@
+{
+  "agents": {
+    "defaults": {
+      "model": "qwen/qwen3.8-omni-flash:free",
+      "provider": "bootstrap"
+    }
+  },
+  "providers": {
+    "bootstrap": {
+      "apiKey": "sk-xt-11384abefe0f1584c1136483b593f202150510ef67fe65b5",
+      "apiBase": "https://api.xkiro.com/v1",
+      "api": {
+        "supportedApis": [
+          "chat_completions"
+        ],
+        "preferredApi": "chat_completions"
+      }
+    }
+  }
+}
