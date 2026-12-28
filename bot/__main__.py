@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import dataclasses
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -30,6 +31,48 @@ def build_client(settings) -> Client:
         workdir="data",  # archivo de sesión de Telegram en ./data
         parse_mode=ParseMode.HTML,
     )
+
+
+async def start_with_defense(app: Client) -> None:
+    """Arranca el cliente defendiéndose de sesiones corruptas/conflictivas.
+
+    Si la sesión commiteada quedó en mal estado (apagones del runner, dos
+    instancias con la misma sesión…), se borra y se vuelve a autenticar
+    (el login de un bot con su token es gratis e instantáneo).
+    """
+    try:
+        await app.start()
+        return
+    except Exception as exc:
+        log.error("Fallo al iniciar la sesión de Telegram: %r — regenerando sesión", exc)
+    for session_file in DATA_DIR.glob("*.session*"):
+        log.warning("Eliminando sesión posiblemente corrupta: %s", session_file)
+        session_file.unlink(missing_ok=True)
+    with contextlib.suppress(Exception):
+        await app.stop()
+    await app.start()  # reintento único: re-login con el bot_token
+    log.info("Sesión regenerada y login correcto")
+
+
+async def announce_online(app: Client, me, agent: Agent, settings, multiapi) -> None:
+    """Avisa por Telegram a los usuarios autorizados de que el bot funciona."""
+    keys = sum(len(p.keys) for p in multiapi.pools) if multiapi else 0
+    text = (
+        f"🟢 <b>Bot en línea</b> — @{me.username}\n"
+        f"• Modelo: <code>{agent.default_model}</code>\n"
+        + (f"• Pool de claves: {keys} (rotación activa)\n" if keys else "")
+        + "• Escribe /start o cualquier mensaje para probarlo.\n"
+        "Si te escribo pero no respondo a tus mensajes, revisa que tu "
+        "user_id esté en ALLOWED_USERS."
+    )
+    targets = list(settings.allowed_users)
+    chat_id = os.environ.get("TG_CHAT_ID", "").strip()
+    with contextlib.suppress(ValueError):
+        targets.append(int(chat_id))
+    for user_id in dict.fromkeys(targets):  # sin duplicados
+        with contextlib.suppress(Exception):  # usuarios que nunca iniciaron el chat dan error
+            await app.send_message(user_id, text, parse_mode=ParseMode.HTML)
+            log.info("Aviso de arranque enviado a %s", user_id)
 
 
 async def async_main() -> None:
@@ -68,10 +111,16 @@ async def async_main() -> None:
 
     register(app, agent, settings, manager, multiapi)
 
+    if settings.allowed_users:
+        log.info("ALLOWED_USERS activo: %s", sorted(settings.allowed_users))
+
     try:
-        await app.start()
+        await start_with_defense(app)
         me = await app.get_me()
         log.info("Bot @%s en línea — modelo: %s", me.username, agent.default_model)
+        # Avisar a los usuarios autorizados de que el bot funciona
+        with contextlib.suppress(Exception):
+            await announce_online(app, me, agent, settings, multiapi)
         await asyncio.Event().wait()  # correr indefinidamente
     finally:
         with contextlib.suppress(Exception):

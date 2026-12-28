@@ -149,7 +149,7 @@ class NanoTelegramBot:
         self.active_runs: dict[int, RunStream] = {}
         self.model_overrides: dict[int, str] = {}
         self._chat_locks: dict[int, asyncio.Lock] = {}
-        self._warned_users: set[int] = set()
+        self._denied_at: dict[int, float] = {}
         self._pending_compactions: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------ utilidades
@@ -485,10 +485,21 @@ class NanoTelegramBot:
         if user is None:  # canales / remitentes anonimizados
             return
         if not self._user_allowed(user.id):
-            if user.id not in self._warned_users:
-                self._warned_users.add(user.id)
+            # Defensa: avisar SIEMPRE (máx. 1 cada 10 min por usuario) con el
+            # id correcto, para que quien esté fuera del allowlist sepa
+            # exactamente qué añadir a ALLOWED_USERS
+            now = time.monotonic()
+            if now - self._denied_at.get(user.id, 0.0) > 600:
+                self._denied_at[user.id] = now
                 with contextlib.suppress(Exception):
-                    await message.reply("⛔ No estás autorizado para usar este bot.")
+                    await message.reply(
+                        "⛔ No estás en la lista de usuarios autorizados "
+                        "(ALLOWED_USERS).\n\n"
+                        f"Tu <code>user_id</code> es: <code>{user.id}</code>\n"
+                        "Añádelo al secret <code>ALLOWED_USERS</code> del repo del "
+                        "runner y espera al siguiente relevo del bot.",
+                        parse_mode=ParseMode.HTML,
+                    )
             return
 
         chat = message.chat
