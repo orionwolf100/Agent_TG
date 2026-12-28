@@ -2,7 +2,7 @@
   "agents": {
     "defaults": {
       "model": "qwen/qwen3.8-omni-flash:free",
-      "provider": "bootstrap"
+      "provider": "xkiro_1"
     }
   },
   "providers": {
@@ -15,6 +15,50 @@
         ],
         "preferredApi": "chat_completions"
       }
+    },
+    "xkiro_1": {
+      "apiKey": "sk-xt-9557d3faabdd4a5f51e9607e0ef7be98b89a291a898c4bd2",
+      "apiBase": "https://api.xkiro.com/v1",
+      "api": {
+        "supportedApis": [
+          "chat_completions"
+        ],
+        "preferredApi": "chat_completions"
+      }
+    },
+    "xkiro_2": {
+      "apiKey": "sk-xt-488294964f93c13427511d12a5a44c11e2755fe6b811b5fa",
+      "apiBase": "https://api.xkiro.com/v1",
+      "api": {
+        "supportedApis": [
+          "chat_completions"
+        ],
+        "preferredApi": "chat_completions"
+      }
+    },
+    "xkiro_3": {
+      "apiKey": "sk-xt-d373c2f0c487a570cdd894aac52340ad5501b36a4d217b33",
+      "apiBase": "https://api.xkiro.com/v1",
+      "api": {
+        "supportedApis": [
+          "chat_completions"
+        ],
+        "preferredApi": "chat_completions"
+      }
+    }
+  },
+  "modelPresets": {
+    "xkiro_k1": {
+      "provider": "xkiro_1",
+      "model": "qwen/qwen3.8-omni-flash:free"
+    },
+    "xkiro_k2": {
+      "provider": "xkiro_2",
+      "model": "qwen/qwen3.8-omni-flash:free"
+    },
+    "xkiro_k3": {
+      "provider": "xkiro_3",
+      "model": "qwen/qwen3.8-omni-flash:free"
     }
   }
 }
