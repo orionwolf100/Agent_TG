@@ -28,15 +28,21 @@ def bootstrap_config(settings: Settings) -> Path | None:
 
     Orden:
       1. NANOBOT_CONFIG_PATH explícito (si el archivo existe)
-      2. si hay clave de API en el entorno (XKIRO_API_KEY o NANOBOT_API_KEY),
+      2. data/nanobot/config.json YA EXISTENTE (persistido en el repo por
+         runs anteriores — el caso del despliegue 24/7)
+      3. si hay clave de API en el entorno (XKIRO_API_KEY o NANOBOT_API_KEY),
          se genera un config.json mínimo en data/nanobot/config.json
-         (persistido junto al resto del estado del bot)
-      3. ~/.nanobot/config.json del SDK, si existe
-      4. error con mensaje claro
+      4. ~/.nanobot/config.json del SDK, si existe
+      5. error con mensaje claro
     """
     explicit = settings.nanobot_config_path
     if explicit is not None and explicit.exists():
         return explicit
+
+    persisted = DATA_DIR / "nanobot" / "config.json"
+    if persisted.exists():
+        log.info("Usando config de nanobot persistido: %s", persisted)
+        return persisted
 
     api_key = os.environ.get("XKIRO_API_KEY", "").strip() or os.environ.get("NANOBOT_API_KEY", "").strip()
     if api_key:

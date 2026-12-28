@@ -73,6 +73,46 @@ def split_keys(raw: str) -> list[str]:
     return keys
 
 
+APIS_TXT = Path("apis.txt")
+
+
+def parse_apis_txt(path: Path | None = None) -> dict[str, list[str]]:
+    """Lee apis.txt con pools de claves en masa.
+
+    Formato por línea (el nombre es el del pool, las claves entre comillas
+    o separadas por comas):
+
+        xkiro = "sk-una", "sk-dos", "sk-tres"
+        otro_proveedor = sk-a,sk-b
+
+    Devuelve {nombre_pool: [claves]}. Líneas vacías y # comentarios fuera.
+    """
+    path = path or APIS_TXT
+    try:
+        content = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    import re as _re
+
+    pools: dict[str, list[str]] = {}
+    for line in content.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, raw = line.partition("=")
+        name = name.strip().lower().replace(" ", "_") or "pool"
+        quoted = _re.findall(r'"([^"]+)"', raw)
+        keys = quoted or split_keys(raw)
+        keys = [k.strip() for k in keys if k.strip()]
+        if not keys:
+            continue
+        existing = pools.setdefault(name, [])
+        for key in keys:
+            if key not in existing:
+                existing.append(key)
+    return {n: k for n, k in pools.items() if k}
+
+
 def mask_key(key: str) -> str:
     if len(key) <= 10:
         return key[:3] + "***"
@@ -177,11 +217,15 @@ class MultiAPIManager:
             if manager.pools:
                 return manager
 
-        # pool único: claves de entorno + claves guardadas por /api (data/api_keys.json)
+        # pool "multiapi": claves de entorno + claves guardadas por /api
         raw = os.environ.get("MULTI_API_KEYS", "").strip() or os.environ.get("XKIRO_API_KEYS", "").strip()
         env_keys = split_keys(raw) if raw else []
         store = cls._read_store(DEFAULT_STORE)
-        if not env_keys and not store.get("keys"):
+
+        # pools extra definidos en apis.txt (en masa: xkiro = "k1", "k2", …)
+        txt_pools = parse_apis_txt()
+
+        if not env_keys and not store.get("keys") and not txt_pools:
             return None
 
         is_xkiro_alias = bool(os.environ.get("XKIRO_API_KEYS", "").strip())
@@ -203,22 +247,50 @@ class MultiAPIManager:
             or DEFAULT_STRATEGY
         )
 
-        keys, seen = [], set()
-        for key in env_keys + list(store.get("keys") or []):
+        pools: list[Pool] = []
+        all_envish = [k for k in env_keys + list(store.get("keys") or []) if k]
+        txt_flat = [k for keys in txt_pools.values() for k in keys]
+
+        main_keys, seen = [], set()
+        for key in all_envish + (txt_flat if not all_envish else []):
             if key and key not in seen:
                 seen.add(key)
-                keys.append(key)
+                main_keys.append(key)
 
-        pool = Pool(name="multiapi", model=model, api_base=base_url, keys=[], strategy=strategy, default=True)
-        pool.keys = [
-            KeyState(key=k, provider=f"multiapi_{i}", preset=f"multiapi_k{i}")
-            for i, k in enumerate(keys, 1)
-        ]
-        log.info(
-            "MultiAPI: pool con %d claves (%d de entorno, %d guardadas; estrategia %s)",
-            len(keys), len(env_keys), len(keys) - len(env_keys), strategy,
-        )
-        return cls([pool])
+        if main_keys:
+            # si las claves vienen solo de apis.txt, el pool lleva su nombre
+            pool_name = "multiapi"
+            if not all_envish and txt_pools:
+                pool_name = next(iter(txt_pools))
+            pool = Pool(name=pool_name, model=model, api_base=base_url, keys=[], strategy=strategy, default=True)
+            pool.keys = [
+                KeyState(key=k, provider=f"{pool_name}_{i}", preset=f"{pool_name}_k{i}")
+                for i, k in enumerate(main_keys, 1)
+            ]
+            pools.append(pool)
+            log.info(
+                "MultiAPI: pool '%s' con %d claves (entorno+store+apis.txt; estrategia %s)",
+                pool_name, len(main_keys), strategy,
+            )
+
+        # pools con nombre propio desde apis.txt (cuando ya hay pool principal,
+        # se añaden aparte; el principal sigue siendo el default)
+        for name, keys in txt_pools.items():
+            if pools and all(k in seen for k in keys):
+                continue  # ya están todas en el pool principal
+            pool = Pool(name=name, model=model, api_base=base_url, keys=[], strategy=strategy)
+            pool.keys = [
+                KeyState(key=k, provider=f"{name}_{i}", preset=f"{name}_k{i}")
+                for i, k in enumerate(keys, 1)
+            ]
+            if not pools:
+                pool.default = True
+            pools.append(pool)
+            log.info("MultiAPI: pool '%s' desde apis.txt con %d claves", name, len(keys))
+
+        if not pools:
+            return None
+        return cls(pools)
 
     # -------------------------------------------------- claves en caliente
 

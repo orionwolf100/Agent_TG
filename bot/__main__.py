@@ -89,9 +89,12 @@ def main() -> None:
     )
     try:
         asyncio.run(async_main())
-    except (KeyboardInterrupt, SystemExit):
+    except KeyboardInterrupt:
         print("\nAdiós 👋")
         sys.exit(0)
+    # SystemExit se propaga TAL CUAL (con su código y mensaje): si el bot
+    # no puede arrancar por configuración, el run de CI debe FALLAR y
+    # subir el bot.log en vez de "success" silencioso.
 
 
 if __name__ == "__main__":
