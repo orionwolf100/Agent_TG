@@ -125,7 +125,19 @@ async def async_main() -> None:
         # Diagnóstico: registrar cada update crudo que llega de Telegram
         # (si no aparecen, hay problema de sesión/autenticación)
         async def _log_update(_client, update, _users, _chats):
-            log.info("⬅️ update %s", type(update).__name__)
+            name = type(update).__name__
+            msg = getattr(update, "message", None) or getattr(update, "edited_message", None)
+            if msg is not None:
+                log.info(
+                    "⬅️ %s chat=%s from=%s outgoing=%s texto=%r",
+                    name,
+                    getattr(getattr(msg, "chat", None), "id", "?"),
+                    getattr(getattr(msg, "from_user", None), "id", "?"),
+                    getattr(msg, "outgoing", False),
+                    (getattr(msg, "text", None) or "")[:40],
+                )
+            else:
+                log.info("⬅️ %s", name)
 
         app.add_handler(RawUpdateHandler(_log_update), -1)
         await asyncio.Event().wait()  # correr indefinidamente
