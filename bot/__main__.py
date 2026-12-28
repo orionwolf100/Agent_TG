@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pyrogram import Client
 from pyrogram.enums import ParseMode
+from pyrogram.handlers import RawUpdateHandler
 
 from .agent import DATA_DIR, Agent, bootstrap_config
 from .config import load_settings
@@ -121,6 +122,12 @@ async def async_main() -> None:
         # Avisar a los usuarios autorizados de que el bot funciona
         with contextlib.suppress(Exception):
             await announce_online(app, me, agent, settings, multiapi)
+        # Diagnóstico: registrar cada update crudo que llega de Telegram
+        # (si no aparecen, hay problema de sesión/autenticación)
+        async def _log_update(_client, update, _users, _chats):
+            log.info("⬅️ update %s", type(update).__name__)
+
+        app.add_handler(RawUpdateHandler(_log_update), -1)
         await asyncio.Event().wait()  # correr indefinidamente
     finally:
         with contextlib.suppress(Exception):

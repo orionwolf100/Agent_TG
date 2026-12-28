@@ -484,6 +484,10 @@ class NanoTelegramBot:
         user = message.from_user
         if user is None:  # canales / remitentes anonimizados
             return
+        log.info(
+            "📩 mensaje de %s en chat %s: %r",
+            user.id, message.chat.id, (message.text or message.caption or "")[:40],
+        )
         if not self._user_allowed(user.id):
             # Defensa: avisar SIEMPRE (máx. 1 cada 10 min por usuario) con el
             # id correcto, para que quien esté fuera del allowlist sepa
