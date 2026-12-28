@@ -765,7 +765,7 @@ def register(
     ]
     for names, callback in commands:
         app.add_handler(
-            MessageHandler(filters.command(names) & _CHAT_OR_GROUP, callback),  # type: ignore[arg-type]
+            MessageHandler(callback, filters.command(names) & _CHAT_OR_GROUP),
         )
 
     # Comandos aportados por plugins
@@ -774,6 +774,6 @@ def register(
 
     # Mensajes normales: texto o medios, entrantes, en chats privados o grupos.
     on_message_filter = (filters.text | filters.media) & ~filters.via_bot & filters.incoming
-    app.add_handler(MessageHandler(on_message_filter, bot.on_message))
+    app.add_handler(MessageHandler(bot.on_message, on_message_filter))
 
     return bot

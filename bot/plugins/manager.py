@@ -131,7 +131,7 @@ class PluginManager:
 
         for spec in self.commands:
             app.add_handler(
-                MessageHandler(filters.command(spec.names) & (filters.private | filters.group), spec.callback)
+                MessageHandler(spec.callback, filters.command(spec.names) & (filters.private | filters.group))
             )
         return len(self.commands)
 

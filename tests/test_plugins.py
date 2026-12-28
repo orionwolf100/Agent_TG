@@ -233,3 +233,38 @@ def test_github_plugin_tools_available_without_token(monkeypatch):
     names = {t.name for t in tools}
     assert "github_search_repositories" in names
     assert "github_create_issue" in names
+
+
+def test_handler_param_order():
+    """Regresión: MessageHandler(callback, filtro) — NO al revés.
+
+    Con los argumentos invertidos, el dispatcher ejecuta el filtro como
+    callback (sin await) y el callback como filtro: nadie se ejecuta y
+    el bot no responde (visto en producción como RuntimeWarning
+    'coroutine ... was never awaited').
+    """
+    from pyrogram import filters
+    from pyrogram.handlers import MessageHandler
+
+    async def my_callback(client, message): ...
+
+    handler = MessageHandler(my_callback, filters.command(["start"]))
+    assert handler.callback is my_callback
+    import inspect as _inspect
+    assert _inspect.iscoroutinefunction(handler.callback)
+    assert handler.filters is not None and not _inspect.iscoroutinefunction(handler.filters)
+
+
+def inspect_is_coroutine(fn):
+    import inspect
+    return inspect.iscoroutinefunction(fn)
+
+
+def test_handler_param_order_on_message():
+    from pyrogram import filters
+    from pyrogram.handlers import MessageHandler
+
+    async def on_message(client, message): ...
+
+    handler = MessageHandler(on_message, filters.text & filters.incoming)
+    assert handler.callback is on_message
