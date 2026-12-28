@@ -1,0 +1,8 @@
+# Kurigram: fork mantenido de Pyrogram (mismo namespace `pyrogram`).
+# Para usar el Pyrogram original: pip install pyrogram
+kurigram>=2.1.30
+nanobot-ai>=0.5.0
+python-dotenv>=1.0.0
+
+# Opcional, acelera la capa criptográfica de Telegram:
+tgcrypto>=1.2.5

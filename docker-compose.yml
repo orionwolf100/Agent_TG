@@ -1,0 +1,37 @@
+services:
+  nanobot-telegram:
+    build: .
+    container_name: nanobot-telegram
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data                     # sesión de Telegram
+      - ./workspace:/app/workspace           # workspace del agente nanobot
+      # Monta tu config.json de nanobot (o genera uno dentro del volumen):
+      - ~/.nanobot/config.json:/root/.nanobot/config.json:ro
+      - ./plugins:/app/plugins               # plugins externos
+    environment:
+      NANOBOT_WORKSPACE: /app/workspace
+
+  # ---- Super-buscador IA (opcional) -------------------------------------
+  # Descomenta y añade PERPLEXICA_URL=http://perplexica:3000 en tu .env.
+  # Configura su config.yml con tu proveedor LLM (docs.perplexica.io).
+  # perplexica:
+  #   image: itzcrazykns/perplexica
+  #   container_name: perplexica
+  #   restart: unless-stopped
+  #   ports:
+  #     - "3000:3000"
+  #   volumes:
+  #     - ./perplexica-data:/perplexica/config
+
+  # ---- SearXNG (opcional, búsqueda web en crudo) -------------------------
+  # Recuerda activar el formato JSON:
+  #   docker exec -it searxng sed -i 's/search:/search:\n  formats:\n    - json/' /etc/searxng/settings.yml && docker restart searxng
+  # y añade SEARXNG_URL=http://searxng:8080 en tu .env.
+  # searxng:
+  #   image: searxng/searxng
+  #   container_name: searxng
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8080:8080"

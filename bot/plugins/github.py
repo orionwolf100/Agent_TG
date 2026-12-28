@@ -1,0 +1,334 @@
+"""Plugin de GitHub: herramientas del agente + comando /gh.
+
+Variables de entorno:
+    GITHUB_TOKEN=ghp_...        (opcional para repos públicos;
+                                  necesario para crear issues y más límite de tasa)
+    GITHUB_API_URL=https://api.github.com   (o tu GitHub Enterprise)
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import html
+import logging
+
+from pyrogram import Client
+from pyrogram.enums import ParseMode
+from pyrogram.types import Message
+
+from nanobot.agent.tools.base import Tool
+
+from .base import CommandSpec, FunctionTool, Plugin, object_schema
+from .http import json_request
+
+log = logging.getLogger(__name__)
+
+
+def _human(number: int | None) -> str:
+    if number is None:
+        return "?"
+    if number >= 1_000_000:
+        return f"{number / 1_000_000:.1f}M"
+    if number >= 1_000:
+        return f"{number / 1_000:.1f}k"
+    return str(number)
+
+
+def format_repo(repo: dict) -> str:
+    """Repo de la API de GitHub -> ficha compacta."""
+    return (
+        f"{repo.get('full_name', '?')} — {repo.get('description') or '(sin descripción)'}\n"
+        f"⭐ {_human(repo.get('stargazers_count'))} · 🍴 {_human(repo.get('forks_count'))} · "
+        f"🐞 {repo.get('open_issues_count', '?')} issues · 🛠 {repo.get('language') or 'n/d'}\n"
+        f"{repo.get('html_url', '')}"
+    )
+
+
+def format_issue(issue: dict) -> str:
+    return (
+        f"#{issue.get('number', '?')} [{issue.get('state', '?')}] "
+        f"{issue.get('title', '(sin título)')} — {issue.get('user', {}).get('login', '?')}\n"
+        f"{issue.get('html_url', '')}"
+    )
+
+
+def format_search_results(items: list[dict], kind: str, limit: int) -> str:
+    if not items:
+        return f"Sin resultados de {kind}."
+    lines = []
+    for item in items[:limit]:
+        if kind == "repositorios":
+            repo = item
+            lines.append(
+                f"- {repo.get('full_name', '?')} (⭐ {_human(repo.get('stargazers_count'))}): "
+                f"{(repo.get('description') or '(sin descripción)')[:150]}\n  {repo.get('html_url', '')}"
+            )
+        else:  # código
+            repo = item.get("repository", {})
+            lines.append(
+                f"- {repo.get('full_name', '?')} — {item.get('path', '?')}\n  {item.get('html_url', '')}"
+            )
+    return "\n".join(lines)
+
+
+def decode_file_content(item: dict) -> str:
+    """Contenido de la API contents: base64 -> texto (truncado)."""
+    if item.get("encoding") != "base64":
+        return str(item.get("content", ""))[:4000]
+    try:
+        raw = base64.b64decode(item.get("content", "") or "")
+        return raw.decode("utf-8", errors="replace")[:4000]
+    except (binascii.Error, ValueError):
+        return "(contenido binario)"
+
+
+class GitHubPlugin(Plugin):
+    name = "github"
+    description = "Buscar y operar en GitHub (repos, código, issues)"
+
+    # --------------------------------------------------------------- setup
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self.token = self.env("GITHUB_TOKEN", "")
+        self.api = (self.env("GITHUB_API_URL", "https://api.github.com") or "").rstrip("/")
+
+    def is_configured(self) -> bool:
+        return True  # funciona sin token para repos públicos
+
+    def _headers(self, raw: bool = False) -> dict[str, str]:
+        headers = {"Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    async def _get(self, path: str, *, raw: bool = False, params: dict | None = None) -> dict | str:
+        return await json_request(
+            "GET", f"{self.api}{path}", params=params, headers=self._headers(raw), timeout=30.0
+        )
+
+    # ----------------------------------------------------- API GitHub
+
+    async def search_repositories(self, query: str, limit: int = 5) -> str:
+        data = await self._get("/search/repositories", params={"q": query, "per_page": str(min(limit, 20))})
+        return format_search_results(data.get("items", []), "repositorios", limit)
+
+    async def search_code(self, query: str, limit: int = 5) -> str:
+        data = await self._get("/search/code", params={"q": query, "per_page": str(min(limit, 20))})
+        return format_search_results(data.get("items", []), "código", limit)
+
+    async def get_readme(self, owner: str, repo: str) -> str:
+        text = await self._get(f"/repos/{owner}/{repo}/readme", raw=True)
+        return str(text)[:6000]
+
+    async def get_file_contents(self, owner: str, repo: str, path: str, ref: str = "") -> str:
+        params = {"ref": ref} if ref else None
+        data = await self._get(f"/repos/{owner}/{repo}/contents/{path}", params=params)
+        if not isinstance(data, dict):
+            return str(data)[:3000]
+        if data.get("type") == "file":
+            return f"# {data.get('path')}\n{decode_file_content(data)}"
+        if data.get("type") == "dir":
+            entries = ", ".join(e.get("name", "?") for e in data.get("entries", []))
+            return f"Directorio {data.get('path', path)}: {entries}"
+        return f"{data.get('path')}: {data.get('type', '?')}"
+
+    async def list_issues(self, owner: str, repo: str, state: str = "open", limit: int = 10) -> str:
+        data = await self._get(
+            f"/repos/{owner}/{repo}/issues",
+            params={"state": state, "per_page": str(min(limit, 30))},
+        )
+        if isinstance(data, list):
+            issues = [i for i in data if "pull_request" not in i]
+            if not issues:
+                return "Sin issues."
+            return "\n".join(format_issue(i) for i in issues[:limit])
+        return str(data)[:1000]
+
+    async def get_issue(self, owner: str, repo: str, number: int, include_comments: bool = True) -> str:
+        issue = await self._get(f"/repos/{owner}/{repo}/issues/{number}")
+        if not isinstance(issue, dict):
+            return str(issue)[:1000]
+        out = format_issue(issue) + "\n"
+        if issue.get("body"):
+            out += f"\n{issue['body'][:1500]}"
+        if include_comments:
+            comments = await self._get(f"/repos/{owner}/{repo}/issues/{number}/comments")
+            if isinstance(comments, list) and comments:
+                for comment in comments[:5]:
+                    out += (
+                        f"\n\n💬 {comment.get('user', {}).get('login', '?')}: "
+                        f"{(comment.get('body') or '')[:500]}"
+                    )
+        return out
+
+    async def create_issue(self, owner: str, repo: str, title: str, body: str = "") -> str:
+        if not self.token:
+            return (
+                "No se puede crear el issue: falta GITHUB_TOKEN en .env. "
+                "Pide al usuario que lo configure."
+            )
+        created = await json_request(
+            "POST",
+            f"{self.api}/repos/{owner}/{repo}/issues",
+            json_body={"title": title, "body": body},
+            headers=self._headers(),
+            timeout=30.0,
+        )
+        if isinstance(created, dict):
+            return f"Issue creado: {created.get('html_url', '?')}"
+        return str(created)[:500]
+
+    # -------------------------------------------------- herramientas agente
+
+    def agent_tools(self) -> list[Tool]:
+        return [
+            FunctionTool(
+                "github_search_repositories",
+                "Busca repositorios en GitHub por palabras clave y devuelve los más relevantes "
+                "con estrellas, descripción y enlace.",
+                object_schema(
+                    {
+                        "query": {"type": "string", "description": "Consulta (calificadores de GitHub permitidos)"},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    },
+                    required=["query"],
+                ),
+                self.search_repositories,
+            ),
+            FunctionTool(
+                "github_search_code",
+                "Busca código en GitHub. La consulta admite calificadores como repo:owner/name "
+                "o language:python.",
+                object_schema(
+                    {
+                        "query": {"type": "string"},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    },
+                    required=["query"],
+                ),
+                self.search_code,
+            ),
+            FunctionTool(
+                "github_get_readme",
+                "Devuelve el README de un repositorio de GitHub.",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                    },
+                    required=["owner", "repo"],
+                ),
+                self.get_readme,
+            ),
+            FunctionTool(
+                "github_get_file_contents",
+                "Lee un archivo o lista un directorio de un repositorio de GitHub.",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "path": {"type": "string", "description": "Ruta dentro del repo (ej. src/main.py)"},
+                        "ref": {"type": "string", "description": "Branch o tag (opcional)"},
+                    },
+                    required=["owner", "repo", "path"],
+                ),
+                self.get_file_contents,
+            ),
+            FunctionTool(
+                "github_list_issues",
+                "Lista issues de un repositorio (estado open/closed/all).",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "state": {"type": "string", "enum": ["open", "closed", "all"]},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 30},
+                    },
+                    required=["owner", "repo"],
+                ),
+                self.list_issues,
+            ),
+            FunctionTool(
+                "github_get_issue",
+                "Obtiene un issue concreto de un repositorio, con sus comentarios.",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "number": {"type": "integer"},
+                    },
+                    required=["owner", "repo", "number"],
+                ),
+                self.get_issue,
+            ),
+            FunctionTool(
+                "github_create_issue",
+                "Crea un issue en un repositorio (requiere GITHUB_TOKEN con permisos). "
+                "Confirma con el usuario antes de usarla.",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "title": {"type": "string"},
+                        "body": {"type": "string", "description": "Descripción en Markdown (opcional)"},
+                    },
+                    required=["owner", "repo", "title"],
+                ),
+                self.create_issue,
+                read_only=False,
+            ),
+        ]
+
+    # -------------------------------------------------- comandos Telegram
+
+    def telegram_commands(self) -> list[CommandSpec]:
+        return [
+            CommandSpec(
+                names=["gh", "github"],
+                help="ficha de un repo (/gh <i>owner/repo</i>) o búsqueda (/gh search <i>consulta</i>)",
+                callback=self.cmd_gh,
+            ),
+        ]
+
+    async def cmd_gh(self, client: Client, message: Message) -> None:
+        args = (message.text or "").split(maxsplit=1)
+        if len(args) < 2:
+            await message.reply(
+                "Uso:\n<code>/gh owner/repo</code> — ficha del repositorio\n"
+                "<code>/gh search &lt;consulta&gt;</code> — buscar repos",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        value = args[1].strip()
+        placeholder = await message.reply("🐙 Consultando GitHub…")
+        try:
+            if value.lower().startswith("search "):
+                query = value[7:].strip()
+                results = await self.search_repositories(query, limit=5)
+                await placeholder.edit_text(
+                    f"🔎 <b>Repositorios: {html.escape(query)}</b>\n\n{html.escape(results)}",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            owner, _, repo = value.partition("/")
+            if not repo:
+                await placeholder.edit_text("Formato: <code>/gh owner/repo</code>")
+                return
+            data = await self._get(f"/repos/{owner}/{repo}")
+            if isinstance(data, dict):
+                topics = data.get("topics") or []
+                extra = f"\n🏷 {', '.join(topics)}" if topics else ""
+                await placeholder.edit_text(
+                    html.escape(format_repo(data)) + extra, parse_mode=ParseMode.HTML
+                )
+            else:
+                await placeholder.edit_text("Repositorio no encontrado.")
+        except Exception as exc:
+            log.exception("Error en /gh")
+            await placeholder.edit_text(f"💥 {html.escape(str(exc)[:400])}")
+
+
+# El gestor de plugins busca este atributo
+PLUGIN = GitHubPlugin
