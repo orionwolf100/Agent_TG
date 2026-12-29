@@ -8,7 +8,7 @@ import dataclasses
 import logging
 import os
 import sys
-from pathlib import Path
+import time
 
 from pyrogram import Client
 from pyrogram.enums import ParseMode
@@ -121,9 +121,15 @@ async def async_main() -> None:
         await start_with_defense(app)
         me = await app.get_me()
         log.info("Bot @%s en línea — modelo: %s", me.username, agent.default_model)
-        # Avisar a los usuarios autorizados de que el bot funciona
-        with contextlib.suppress(Exception):
-            await announce_online(app, me, agent, settings, multiapi)
+        # Avisar a los usuarios autorizados SOLO la primera vez que el bot
+        # arranca (los relevos de CI no deben alertar cada pocas horas)
+        marker = DATA_DIR / ".announced"
+        if not marker.exists():
+            with contextlib.suppress(Exception):
+                await announce_online(app, me, agent, settings, multiapi)
+            with contextlib.suppress(OSError):
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                marker.write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
         # Diagnóstico: registrar cada update crudo que llega de Telegram
         # (si no aparecen, hay problema de sesión/autenticación)
         async def _log_update(_client, update, users, chats):

@@ -25,6 +25,23 @@ from .http import json_request
 log = logging.getLogger(__name__)
 
 
+def _as_bool(value, default: bool) -> bool:
+    """Convierte a bool tolerando strings del modelo ("true", "<value#...>true", "1"…)."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.lower()
+        if "true" in lowered or "1" in lowered and "0" not in lowered:
+            return True
+        if "false" in lowered or "0" in lowered:
+            return False
+    return default
+
+
 def _human(number: int | None) -> str:
     if number is None:
         return "?"
@@ -121,11 +138,11 @@ class GitHubPlugin(Plugin):
             f"Perfil: {data.get('html_url')}"
         )
 
-    async def my_repos(self, limit: int = 10, include_private: bool = True) -> str:
+    async def my_repos(self, limit: int = 10, include_private=True) -> str:
         """Repositorios del usuario autenticado (incluye privados con token)."""
         if not self.token:
             return "No hay GITHUB_TOKEN configurado: solo puedo ver repos públicos."
-        visibility = "all" if include_private else "public"
+        visibility = "all" if _as_bool(include_private, True) else "public"
         data = await self._get(
             "/user/repos",
             params={
@@ -160,7 +177,7 @@ class GitHubPlugin(Plugin):
             f"{self.api}/gists",
             json_body={
                 "description": description or filename,
-                "public": public,
+                "public": _as_bool(public, False),
                 "files": {filename: {"content": content}},
             },
             headers=self._headers(),
@@ -169,6 +186,29 @@ class GitHubPlugin(Plugin):
         if isinstance(data, dict):
             return f"Gist creado: {data.get('html_url')}"
         return str(data)[:500]
+
+    async def create_repo(self, name: str, description: str = "", private: bool = True) -> str:
+        """Crea un repositorio en la cuenta del usuario autenticado."""
+        if not self.token:
+            return "No hay GITHUB_TOKEN configurado: no puedo crear repositorios."
+        created = await json_request(
+            "POST",
+            f"{self.api}/user/repos",
+            json_body={
+                "name": name,
+                "description": description,
+                "private": _as_bool(private, True),
+                "auto_init": True,
+            },
+            headers=self._headers(),
+            timeout=30.0,
+        )
+        if isinstance(created, dict):
+            return (
+                f"Repositorio creado: {created.get('html_url')}"
+                + (" (privado)" if created.get("private") else " (público)")
+            )
+        return str(created)[:500]
 
     async def create_pull_request(
         self, owner: str, repo: str, title: str, head: str, base: str, body: str = ""
@@ -284,7 +324,7 @@ class GitHubPlugin(Plugin):
                 object_schema(
                     {
                         "limit": {"type": "integer", "minimum": 1, "maximum": 50},
-                        "include_private": {"type": "boolean"},
+                        "include_private": {"type": ["boolean", "string"]},
                     },
                 ),
                 self.my_repos,
@@ -385,6 +425,21 @@ class GitHubPlugin(Plugin):
                 read_only=False,
             ),
             FunctionTool(
+                "github_create_repo",
+                "Crea un repositorio en la cuenta de GitHub del usuario autenticado "
+                "(GITHUB_TOKEN). Confírmale el nombre antes de crearlo.",
+                object_schema(
+                    {
+                        "name": {"type": "string", "description": "Nombre del nuevo repo"},
+                        "description": {"type": "string"},
+                        "private": {"type": ["boolean", "string"], "description": "privado (defecto: true)"},
+                    },
+                    required=["name"],
+                ),
+                self.create_repo,
+                read_only=False,
+            ),
+            FunctionTool(
                 "github_create_gist",
                 "Crea un gist con el contenido dado y devuelve la URL. Ideal para compartir "
                 "código o archivos generados con el usuario sin exponer nada en un repo.",
@@ -393,7 +448,7 @@ class GitHubPlugin(Plugin):
                         "filename": {"type": "string", "description": "Nombre del archivo del gist, ej. main.py"},
                         "content": {"type": "string"},
                         "description": {"type": "string"},
-                        "public": {"type": "boolean", "description": "false = gist secreto (defecto)"},
+                        "public": {"type": ["boolean", "string"], "description": "false = gist secreto (defecto)"},
                     },
                     required=["filename", "content"],
                 ),

@@ -88,7 +88,7 @@ def test_github_personal_tools_with_token(monkeypatch):
     names = {t.name for t in plugin.agent_tools()}
     assert "github_me" in names and "github_my_repos" in names
     assert "github_create_gist" in names and "github_create_pull_request" in names
-    assert len(names) == 11
+    assert len(names) == 12
 
 
 @pytest.mark.asyncio

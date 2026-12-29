@@ -18,8 +18,7 @@ from pathlib import Path
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.context import current_request_context
 
-from .base import CommandSpec, FunctionTool, Plugin, object_schema
-from .http import json_request
+from .base import FunctionTool, Plugin, object_schema
 
 log = logging.getLogger(__name__)
 

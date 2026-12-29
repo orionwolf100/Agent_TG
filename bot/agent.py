@@ -231,8 +231,3 @@ class Agent:
             await self._client.aclose()
         except Exception:  # pragma: no cover
             log.exception("Error cerrando nanobot")
-
-
-def ensure_media_dir(settings: Settings) -> Path:
-    settings.media_dir.mkdir(parents=True, exist_ok=True)
-    return settings.media_dir

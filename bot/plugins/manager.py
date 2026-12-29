@@ -7,7 +7,6 @@ import importlib.util
 import logging
 import sys
 from pathlib import Path
-from types import ModuleType
 
 from pyrogram import Client
 from pyrogram.handlers import MessageHandler

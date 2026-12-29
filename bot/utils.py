@@ -8,20 +8,13 @@ import time
 from pathlib import Path
 
 from pyrogram import Client
-from pyrogram.types import Message, User
+from pyrogram.types import Message
 
 from .config import Settings
 
 log = logging.getLogger(__name__)
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
-
-
-def user_display(user: User | None) -> str:
-    if user is None:
-        return "desconocido"
-    name = user.first_name or user.username or str(user.id)
-    return f"{name} ({user.id})"
 
 
 def _safe_filename(name: str) -> str:

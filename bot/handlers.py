@@ -15,6 +15,7 @@ from pyrogram.types import Message
 
 from nanobot import (
     STREAM_EVENT_RUN_COMPLETED,
+    STREAM_EVENT_TEXT_COMPLETED,
     STREAM_EVENT_RUN_FAILED,
     STREAM_EVENT_TEXT_DELTA,
     STREAM_EVENT_TOOL_COMPLETED,
@@ -27,6 +28,7 @@ from .config import Settings
 from .economy import EconomySettings, TokenEconomy, economy_from_env
 from .formatting import markdown_to_telegram_html, split_html_chunks, truncate_plain
 from .history import export_path, format_sessions_list, render_history_md
+from .utils import download_media
 
 log = logging.getLogger(__name__)
 
@@ -575,17 +577,37 @@ class NanoTelegramBot:
         stop_typing = asyncio.Event()
         typing_task = asyncio.create_task(self._typing_loop(chat_id, stop_typing))
 
-        buffer = ""
-        tool_hint = ""
+        buffer = ""              # segmento de texto en curso
+        placeholder = None       # mensaje que se está editando en streaming
+        status_msg = None        # mensaje independiente de "ejecutando herramienta"
         last_edit = 0.0
 
-        def stream_view() -> str:
-            if buffer:
-                return truncate_plain(buffer)
-            if tool_hint:
-                return f"⚙️ {tool_hint}…"
-            return THINKING
+        async def ensure_placeholder() -> Message:
+            if placeholder is None:
+                return await client.send_message(chat_id, THINKING)
+            return placeholder
 
+        async def finalize_segment() -> None:
+            """Envía el segmento de texto acumulado como mensaje propio."""
+            nonlocal placeholder, buffer
+            if buffer.strip():
+                if placeholder is None:
+                    placeholder = await client.send_message(chat_id, "…")
+                await self._send_final(placeholder, buffer.strip())
+            elif placeholder is not None:
+                with contextlib.suppress(Exception):
+                    await placeholder.delete()
+            placeholder = None
+            buffer = ""
+
+        async def show_error(text: str, *, plain: bool = True) -> None:
+            """Muestra un error en el placeholder o en un mensaje nuevo."""
+            if placeholder is not None:
+                await _safe_edit(placeholder, text, html=not plain)
+            else:
+                with contextlib.suppress(Exception):
+                    await client.send_message(chat_id, text)
+        
         # Multi-API: elegir clave del pool para este turno (el /model manual
         # del usuario tiene prioridad), con reintento de failover si falla
         user_model = self.model_overrides.get(chat_id)
@@ -608,19 +630,28 @@ class NanoTelegramBot:
                 try:
                     async for event in run.stream_events():
                         if event.type == STREAM_EVENT_TEXT_DELTA:
+                            placeholder = await ensure_placeholder()
                             buffer += event.delta
                             now = time.monotonic()
                             if self.runtime.stream_edits and now - last_edit >= self.runtime.edit_interval:
                                 last_edit = now
-                                await _safe_edit(placeholder, stream_view(), html=False)
+                                await _safe_edit(placeholder, truncate_plain(buffer), html=False)
+                        elif event.type == STREAM_EVENT_TEXT_COMPLETED:
+                            # fin de un segmento: se entrega como mensaje propio
+                            # (la respuesta final llegará en otro mensaje)
+                            await finalize_segment()
                         elif event.type == STREAM_EVENT_TOOL_STARTED:
-                            tool_hint = (event.name or "").replace("_", " ")
-                            await _safe_edit(placeholder, stream_view(), html=False)
+                            # mensaje independiente por herramienta
+                            hint = (event.name or "").replace("_", " ")
+                            if status_msg is None:
+                                status_msg = await client.send_message(chat_id, f"⚙️ {hint}…")
+                            else:
+                                await _safe_edit(status_msg, f"⚙️ {hint}…", html=False)
                         elif event.type == STREAM_EVENT_TOOL_COMPLETED:
-                            tool_hint = ""
+                            if status_msg is not None:
+                                await _safe_edit(status_msg, "✓", html=False)
                         elif event.type == STREAM_EVENT_RUN_COMPLETED:
                             result = event.result
-                            content = (result.content if result else "") or buffer
                             failed = bool(result and result.error and not (result.content or "").strip())
                             if failed:
                                 # fallo estructurado del modelo (401/429/5xx…):
@@ -632,17 +663,15 @@ class NanoTelegramBot:
                                     retry = True
                                     break
                                 kind = (result.failure_error_kind or "error") if result else "error"
-                                await _safe_edit(
-                                    placeholder,
+                                await show_error(
                                     f"💥 Lo siento, hubo un error ({kind}):\n"
-                                    f"{_short(result.error or 'desconocido')}",
-                                    html=False,
+                                    f"{_short(result.error or 'desconocido')}"
                                 )
                                 break
                             self.economy.on_run_completed(chat_id, event.usage)
                             if preset:
                                 self.multiapi.report(preset, success=True)
-                            await self._send_final(placeholder, content or "…")
+                            await finalize_segment()  # texto final pendiente, si queda
                             # Ahorro de tokens: compactar si el historial creció mucho
                             compaction = asyncio.create_task(
                                 self._compact_if_needed(chat_id)
@@ -668,10 +697,8 @@ class NanoTelegramBot:
                 if retry:
                     next_preset = self.multiapi.healthy_alternative(preset)
                     if next_preset is None:
-                        await _safe_edit(
-                            placeholder,
-                            f"💥 Lo siento, hubo un error:\n{_short('todas las claves del pool fallaron')}",
-                            html=False,
+                        await show_error(
+                            "💥 Lo siento, hubo un error: todas las claves del pool fallaron"
                         )
                         break
                     log.info("MultiAPI failover: %s -> %s", preset, next_preset)
@@ -679,11 +706,11 @@ class NanoTelegramBot:
                     continue
                 break
         except asyncio.CancelledError:
-            await _safe_edit(placeholder, "⏹ Cancelado.", html=False)
+            await show_error("⏹ Cancelado.")
             raise
         except Exception as exc:
             log.exception("Error procesando mensaje")
-            await _safe_edit(placeholder, f"💥 Error inesperado:\n{_short(str(exc))}", html=False)
+            await show_error(f"💥 Error inesperado:\n{_short(str(exc))}")
         finally:
             stop_typing.set()
             typing_task.cancel()
