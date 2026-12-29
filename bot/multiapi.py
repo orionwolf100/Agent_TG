@@ -252,50 +252,30 @@ class MultiAPIManager:
             or DEFAULT_STRATEGY
         )
 
-        pools: list[Pool] = []
-        all_envish = [k for k in env_keys + list(store.get("keys") or []) if k]
-        txt_flat = [k for keys in txt_pools.values() for k in keys]
-
+        # TODAS las fuentes se funden en UN solo pool que rota todas las
+        # claves (secrets + data/api_keys.json + apis.txt); el nombre viene
+        # del primer pool de apis.txt si existe
         main_keys, seen = [], set()
-        for key in all_envish + (txt_flat if not all_envish else []):
+        for key in env_keys + list(store.get("keys") or []) + [
+            k for keys in txt_pools.values() for k in keys
+        ]:
             if key and key not in seen:
                 seen.add(key)
                 main_keys.append(key)
 
-        if main_keys:
-            # si las claves vienen solo de apis.txt, el pool lleva su nombre
-            pool_name = "multiapi"
-            if not all_envish and txt_pools:
-                pool_name = next(iter(txt_pools))
-            pool = Pool(name=pool_name, model=model, api_base=base_url, keys=[], strategy=strategy, default=True)
-            pool.keys = [
-                KeyState(key=k, provider=f"{pool_name}_{i}", preset=f"{pool_name}_k{i}")
-                for i, k in enumerate(main_keys, 1)
-            ]
-            pools.append(pool)
-            log.info(
-                "MultiAPI: pool '%s' con %d claves (entorno+store+apis.txt; estrategia %s)",
-                pool_name, len(main_keys), strategy,
-            )
-
-        # pools con nombre propio desde apis.txt (cuando ya hay pool principal,
-        # se añaden aparte; el principal sigue siendo el default)
-        for name, keys in txt_pools.items():
-            if pools and all(k in seen for k in keys):
-                continue  # ya están todas en el pool principal
-            pool = Pool(name=name, model=model, api_base=base_url, keys=[], strategy=strategy)
-            pool.keys = [
-                KeyState(key=k, provider=f"{name}_{i}", preset=f"{name}_k{i}")
-                for i, k in enumerate(keys, 1)
-            ]
-            if not pools:
-                pool.default = True
-            pools.append(pool)
-            log.info("MultiAPI: pool '%s' desde apis.txt con %d claves", name, len(keys))
-
-        if not pools:
+        if not main_keys:
             return None
-        return cls(pools)
+        pool_name = next(iter(txt_pools), "multiapi")
+        pool = Pool(name=pool_name, model=model, api_base=base_url, keys=[], strategy=strategy, default=True)
+        pool.keys = [
+            KeyState(key=k, provider=f"{pool_name}_{i}", preset=f"{pool_name}_k{i}")
+            for i, k in enumerate(main_keys, 1)
+        ]
+        log.info(
+            "MultiAPI: pool '%s' con %d claves (entorno+store+apis.txt; estrategia %s)",
+            pool_name, len(main_keys), strategy,
+        )
+        return cls([pool])
 
     # -------------------------------------------------- claves en caliente
 
