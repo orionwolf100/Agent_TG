@@ -108,6 +108,85 @@ class GitHubPlugin(Plugin):
             "GET", f"{self.api}{path}", params=params, headers=self._headers(raw), timeout=30.0
         )
 
+    # ------------------------------------------------- cuenta personal (GHG)
+
+    async def me(self) -> str:
+        """Quién es el usuario autenticado (GET /user)."""
+        data = await self._get("/user")
+        if not isinstance(data, dict):
+            return str(data)[:500]
+        return (
+            f"Usuario autenticado: {data.get('login')} ({data.get('name') or 'sin nombre'})\n"
+            f"Repos públicos: {data.get('public_repos')} · Seguidores: {data.get('followers')}\n"
+            f"Perfil: {data.get('html_url')}"
+        )
+
+    async def my_repos(self, limit: int = 10, include_private: bool = True) -> str:
+        """Repositorios del usuario autenticado (incluye privados con token)."""
+        if not self.token:
+            return "No hay GITHUB_TOKEN configurado: solo puedo ver repos públicos."
+        visibility = "all" if include_private else "public"
+        data = await self._get(
+            "/user/repos",
+            params={
+                "visibility": visibility,
+                "affiliation": "owner,collaborator,organization_member",
+                "sort": "pushed",
+                "per_page": str(min(limit, 50)),
+            },
+        )
+        if not isinstance(data, list):
+            return str(data)[:500]
+        if not data:
+            return "Sin repositorios."
+        lines = []
+        for repo in data:
+            mark = "🔒" if repo.get("private") else "🌐"
+            lines.append(
+                f"{mark} {repo.get('full_name')} — {repo.get('language') or 'n/d'} · "
+                f"⭐ {repo.get('stargazers_count', 0)} · {(repo.get('description') or '')[:70]}\n"
+                f"   {repo.get('html_url')}"
+            )
+        return "\n".join(lines)
+
+    async def create_gist(
+        self, filename: str, content: str, description: str = "", public: bool = False
+    ) -> str:
+        """Crea un gist (público o secreto) y devuelve su URL."""
+        if not self.token:
+            return "No hay GITHUB_TOKEN configurado: no puedo crear gists."
+        data = await json_request(
+            "POST",
+            f"{self.api}/gists",
+            json_body={
+                "description": description or filename,
+                "public": public,
+                "files": {filename: {"content": content}},
+            },
+            headers=self._headers(),
+            timeout=30.0,
+        )
+        if isinstance(data, dict):
+            return f"Gist creado: {data.get('html_url')}"
+        return str(data)[:500]
+
+    async def create_pull_request(
+        self, owner: str, repo: str, title: str, head: str, base: str, body: str = ""
+    ) -> str:
+        """Abre un pull request (requiere GITHUB_TOKEN con permisos de repo)."""
+        if not self.token:
+            return "No hay GITHUB_TOKEN configurado: no puedo crear pull requests."
+        created = await json_request(
+            "POST",
+            f"{self.api}/repos/{owner}/{repo}/pulls",
+            json_body={"title": title, "head": head, "base": base, "body": body},
+            headers=self._headers(),
+            timeout=30.0,
+        )
+        if isinstance(created, dict):
+            return f"Pull request creado: {created.get('html_url')}"
+        return str(created)[:500]
+
     # ----------------------------------------------------- API GitHub
 
     async def search_repositories(self, query: str, limit: int = 5) -> str:
@@ -183,7 +262,33 @@ class GitHubPlugin(Plugin):
     # -------------------------------------------------- herramientas agente
 
     def agent_tools(self) -> list[Tool]:
+        personal = (
+            "Si hay GITHUB_TOKEN configurado, estas herramientas operan sobre la CUENTA "
+            "del usuario (repos privados incluidos): pregúntale qué quiere hacer en SU cuenta."
+            if self.token
+            else ""
+        )
         return [
+            FunctionTool(
+                "github_me",
+                "Devuelve el usuario de GitHub autenticado (login y perfil). Úsala primero "
+                "cuando el usuario hable de «mi cuenta», «mis repos» o «mi GitHub»: "
+                "así sabrás su username para el resto de herramientas." + personal,
+                object_schema({}),
+                self.me,
+            ),
+            FunctionTool(
+                "github_my_repos",
+                "Lista los repositorios del usuario autenticado (los privados incluidos "
+                "cuando hay token), ordenados por última actividad.",
+                object_schema(
+                    {
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                        "include_private": {"type": "boolean"},
+                    },
+                ),
+                self.my_repos,
+            ),
             FunctionTool(
                 "github_search_repositories",
                 "Busca repositorios en GitHub por palabras clave y devuelve los más relevantes "
@@ -277,6 +382,40 @@ class GitHubPlugin(Plugin):
                     required=["owner", "repo", "title"],
                 ),
                 self.create_issue,
+                read_only=False,
+            ),
+            FunctionTool(
+                "github_create_gist",
+                "Crea un gist con el contenido dado y devuelve la URL. Ideal para compartir "
+                "código o archivos generados con el usuario sin exponer nada en un repo.",
+                object_schema(
+                    {
+                        "filename": {"type": "string", "description": "Nombre del archivo del gist, ej. main.py"},
+                        "content": {"type": "string"},
+                        "description": {"type": "string"},
+                        "public": {"type": "boolean", "description": "false = gist secreto (defecto)"},
+                    },
+                    required=["filename", "content"],
+                ),
+                self.create_gist,
+                read_only=False,
+            ),
+            FunctionTool(
+                "github_create_pull_request",
+                "Abre un pull request en un repositorio (head = rama con los cambios, "
+                "base = rama destino). Requiere GITHUB_TOKEN. Confirma con el usuario.",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "title": {"type": "string"},
+                        "head": {"type": "string", "description": "Rama de origen"},
+                        "base": {"type": "string", "description": "Rama destino (ej. main)"},
+                        "body": {"type": "string"},
+                    },
+                    required=["owner", "repo", "title", "head", "base"],
+                ),
+                self.create_pull_request,
                 read_only=False,
             ),
         ]

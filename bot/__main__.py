@@ -19,6 +19,7 @@ from .config import load_settings
 from .handlers import register
 from .multiapi import MultiAPIManager
 from .plugins import PluginManager
+from .state import set_app
 
 log = logging.getLogger("nanobot-telegram")
 
@@ -101,6 +102,7 @@ async def async_main() -> None:
         )
 
     app = build_client(settings)
+    set_app(app)  # disponible para las herramientas del agente (send_document)
     agent = await Agent.create(settings)
 
     # Plugins: herramientas del agente + comandos de Telegram

@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 BUILTIN_PLUGINS: dict[str, str] = {
     "search": "bot.plugins.search",
     "github": "bot.plugins.github",
+    "telegram": "bot.plugins.telegram",
 }
 
 EXTERNAL_DIR_ENV = "PLUGINS_DIR"

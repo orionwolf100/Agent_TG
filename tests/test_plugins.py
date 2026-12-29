@@ -229,10 +229,11 @@ def test_github_plugin_tools_available_without_token(monkeypatch):
     plugin = GitHubPlugin(PluginContext(settings=_Settings()))
     assert plugin.is_configured()
     tools = plugin.agent_tools()
-    assert len(tools) == 7
+    assert len(tools) == 11
     names = {t.name for t in tools}
     assert "github_search_repositories" in names
     assert "github_create_issue" in names
+    assert {"github_me", "github_my_repos", "github_create_gist", "github_create_pull_request"} <= names
 
 
 def test_handler_param_order():
