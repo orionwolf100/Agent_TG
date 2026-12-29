@@ -1,0 +1,5 @@
+<value#580fdecb>def saludar():
+    print("¡Hola, mundo!")
+
+if __name__ == "__main__":
+    saludar()</value#580fdecb>
