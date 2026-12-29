@@ -217,8 +217,13 @@ class MultiAPIManager:
             if manager.pools:
                 return manager
 
-        # pool "multiapi": claves de entorno + claves guardadas por /api
-        raw = os.environ.get("MULTI_API_KEYS", "").strip() or os.environ.get("XKIRO_API_KEYS", "").strip()
+        # pool "multiapi": claves de entorno (en masa o la individual
+        # XKIRO_API_KEY del secret) + claves guardadas por /api
+        raw = (
+            os.environ.get("MULTI_API_KEYS", "").strip()
+            or os.environ.get("XKIRO_API_KEYS", "").strip()
+            or os.environ.get("XKIRO_API_KEY", "").strip()
+        )
         env_keys = split_keys(raw) if raw else []
         store = cls._read_store(DEFAULT_STORE)
 

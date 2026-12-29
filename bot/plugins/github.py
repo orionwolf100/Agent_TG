@@ -210,6 +210,43 @@ class GitHubPlugin(Plugin):
             )
         return str(created)[:500]
 
+    async def write_file(
+        self, owner: str, repo: str, path: str, content: str, message: str, branch: str = ""
+    ) -> str:
+        """Crea o actualiza un archivo => genera un COMMIT en el repositorio."""
+        import base64 as _b64
+
+        if not self.token:
+            return "No hay GITHUB_TOKEN configurado: no puedo hacer commits."
+        params = {"ref": branch} if branch else None
+        sha = None
+        try:
+            existing = await self._get(f"/repos/{owner}/{repo}/contents/{path}", params=params)
+            if isinstance(existing, dict):
+                sha = existing.get("sha")
+        except Exception:
+            sha = None  # el archivo no existe: alta nueva
+        body = {
+            "message": message or f"actualiza {path}",
+            "content": _b64.b64encode(content.encode()).decode(),
+        }
+        if sha:
+            body["sha"] = sha
+        if branch:
+            body["branch"] = branch
+        result = await json_request(
+            "PUT",
+            f"{self.api}/repos/{owner}/{repo}/contents/{path}",
+            json_body=body,
+            headers=self._headers(),
+            timeout=30.0,
+        )
+        if isinstance(result, dict):
+            commit = (result.get("commit") or {}).get("sha", "")
+            url = (result.get("content") or {}).get("html_url", "")
+            return f"Commit creado ({commit[:7]}) — archivo: {url}"
+        return str(result)[:500]
+
     async def create_pull_request(
         self, owner: str, repo: str, title: str, head: str, base: str, body: str = ""
     ) -> str:
@@ -437,6 +474,25 @@ class GitHubPlugin(Plugin):
                     required=["name"],
                 ),
                 self.create_repo,
+                read_only=False,
+            ),
+            FunctionTool(
+                "github_write_file",
+                "Crea o actualiza un archivo en un repositorio de GitHub, generando un COMMIT "
+                "con el mensaje dado. Úsala para subir código, corregir archivos o versionar "
+                "trabajo del usuario en sus repos (requiere GITHUB_TOKEN).",
+                object_schema(
+                    {
+                        "owner": {"type": "string"},
+                        "repo": {"type": "string"},
+                        "path": {"type": "string", "description": "Ruta del archivo, ej. src/main.py"},
+                        "content": {"type": "string", "description": "Contenido completo del archivo"},
+                        "message": {"type": "string", "description": "Mensaje del commit"},
+                        "branch": {"type": "string", "description": "Rama (opcional; defecto: la principal)"},
+                    },
+                    required=["owner", "repo", "path", "content", "message"],
+                ),
+                self.write_file,
                 read_only=False,
             ),
             FunctionTool(
