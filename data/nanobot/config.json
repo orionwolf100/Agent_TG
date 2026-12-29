@@ -2,7 +2,7 @@
   "agents": {
     "defaults": {
       "model": "qwen/qwen3.8-omni-flash:free",
-      "provider": "xkiro_1"
+      "provider": "multiapi_1"
     }
   },
   "providers": {
@@ -45,6 +45,16 @@
         ],
         "preferredApi": "chat_completions"
       }
+    },
+    "multiapi_1": {
+      "apiKey": "sk-xt-11384abefe0f1584c1136483b593f202150510ef67fe65b5",
+      "apiBase": "https://api.xkiro.com/v1",
+      "api": {
+        "supportedApis": [
+          "chat_completions"
+        ],
+        "preferredApi": "chat_completions"
+      }
     }
   },
   "modelPresets": {
@@ -58,6 +68,10 @@
     },
     "xkiro_k3": {
       "provider": "xkiro_3",
+      "model": "qwen/qwen3.8-omni-flash:free"
+    },
+    "multiapi_k1": {
+      "provider": "multiapi_1",
       "model": "qwen/qwen3.8-omni-flash:free"
     }
   }
